@@ -1,11 +1,12 @@
-// When Amp can't resume a thread because this Mac's runner doesn't serve its folder ("Runner does not serve
-// directory /Users/…/Development (runner-id)"), adds a button under Amp's message that serves that folder
+// When Amp can't resume a thread because this PC's runner doesn't serve its folder ("Runner does not serve
+// directory C:\Users\…\Development (runner-id)", or /Users/… on a Mac), adds a button under Amp's message that serves that folder
 // (`amp runner dirs add`, through /__amp-tweaks/act/serve). Only for runners on this Mac and folders they don't
-// already serve; for anything else Amp's message stands as it is.
+// already serve; for anything else Amp's message stands as it is. Windows paths can contain spaces, so the folder is
+// everything up to the last " (runner-id)".
 (() => {
   const TAG = "[runner-folders]";
   const PHRASE = "does not serve directory";
-  const MISSING = /Runner does not serve directory (\/\S+) \(([\w.-]+)\)/;
+  const MISSING = /Runner does not serve directory ((?:[A-Za-z]:[\\/]|\/)[^\n]*?) \(([\w.-]+)\)/;
   let local = null; // { runner id: [folders] }, from the proxy
   let queued = false;
 
@@ -16,13 +17,13 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       local = await res.json();
     } catch (e) {
-      console.warn(TAG, "couldn't list this Mac's runners", e.message);
+      console.warn(TAG, "couldn't list this PC's runners", e.message);
       local = {};
     }
     return local;
   }
 
-  const home = p => p.replace(/^\/Users\/[^/]+/, "~");
+  const home = p => p.replace(/^(\/Users\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/i, "~");
 
   async function scan() {
     queued = false;
@@ -40,7 +41,7 @@
       const b = document.createElement("button");
       b.type = "button";
       b.dataset.ampTweaksServe = "";
-      b.textContent = `Serve ${home(dir)} on this Mac`;
+      b.textContent = `Serve ${home(dir)} on this PC`;
       b.addEventListener("click", () => serve(b, runner, dir));
       msg.after(b);
     }

@@ -1,1 +1,1 @@
-{ "title": "Clickable paths", "summary": "Opens file paths from threads that ran on this Mac in your editor.", "needs": "this-mac", "why": "Opening files and finding this Mac's runners happen on this Mac.", "frames": true }
+{ "title": "Clickable paths", "summary": "Opens file paths from threads that ran on this PC in your editor; Alt-click shows them in Explorer.", "needs": "this-mac", "why": "Opening files and finding this PC's runners happen on this PC.", "frames": true }

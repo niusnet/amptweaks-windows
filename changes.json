@@ -1,5 +1,12 @@
 [
   {
+    "id": "2026-11-26-windows-port",
+    "date": "2026-11-26",
+    "title": "Amp Tweaks on Windows",
+    "body": "This is the Windows port: a PowerShell installer and CLI, a PAC in your Windows proxy settings that sends only ampcode.com through the proxy, and a scheduled task at logon. Clickable paths take C:\\ paths and Alt-click shows a file in Explorer.",
+    "tweak": "clickable-paths"
+  },
+  {
     "id": "2026-11-26-puck-trim",
     "date": "2026-11-26",
     "title": "Puck, trimmed to what works",

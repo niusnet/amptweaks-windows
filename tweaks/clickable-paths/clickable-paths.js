@@ -1,11 +1,12 @@
-// In threads that ran on a runner on this Mac, file paths and commits in Amp's replies open locally:
-// - a path Amp left as plain code opens in your editor (⌥-click shows it in Finder); a commit opens on GitHub
-// - Amp's own file and commit links keep Amp's click; ⌥-click shows the file in Finder or opens the commit on GitHub
+// In threads that ran on a runner on this computer, file paths and commits in Amp's replies open locally:
+// - a path Amp left as plain code opens in your editor (Alt-click shows it in Explorer); a commit opens on GitHub
+// - Amp's own file and commit links keep Amp's click; Alt-click shows the file in Explorer or opens the commit on GitHub
+// Windows port: also takes C:\ and backslash paths, and file:///C:/ links (the proxy resolves them).
 // Orb threads and other machines' threads are left alone: Amp opens their files in its own tabs.
 // The proxy decides whether the thread ran here and which paths exist (/__amp-tweaks/act/refs) and opens them (act/open).
 (() => {
   const TAG = "[clickable-paths]";
-  const PATH = /^(~\/|\/|\.{1,2}\/)?[\w@.+-]+(\/[\w@.+-]+)*\/?$/;
+  const PATH = /^(~[\\/]|[A-Za-z]:[\\/]|\/|\.{1,2}[\\/])?[\w@.+-]+([\\/][\w@.+-]+)*[\\/]?$/;
   const SUFFIX = /(:\d+(:\d+)?|#L\d+(-L?\d+)?)$/;
   const SHA = /^[0-9a-f]{7,40}$/;
   const roots = new Map(); // thread id -> Promise<{ root, repo, runner }>
@@ -38,7 +39,7 @@
     const t = text.trim().replace(SUFFIX, "");
     if (SHA.test(t) && /\d/.test(t) && /[a-f]/.test(t)) return { kind: "commit", value: t };
     if (t.length < 3 || t.length > 300 || /^\d[\d.]*$/.test(t) || !PATH.test(t)) return null;
-    if (!t.includes("/") && !/\.\w{1,10}$/.test(t)) return null;
+    if (!/[\\/]/.test(t) && !/\.\w{1,10}$/.test(t)) return null;
     return { kind: "path", value: t };
   };
 
@@ -74,7 +75,7 @@
 
   async function mark(id, refs) {
     const { root, repo, runner } = await threadInfo(id);
-    if (!runner) return; // an orb thread: nothing here is on this Mac
+    if (!runner) return; // an orb thread: nothing here is on this computer
     const paths = [...new Set(refs.filter(r => r.kind === "path" || r.kind === "amp-file").map(r => r.value))];
     let verdict;
     try {
@@ -92,7 +93,7 @@
       if (r.kind === "path" && hit) {
         r.el.dataset.ampTweaksRef = hit.dir ? "dir" : "file";
         r.el.dataset.ampTweaksPath = hit.path;
-        r.el.title = hit.dir ? "Show in Finder" : "Open in editor · ⌥-click to show in Finder";
+        r.el.title = hit.dir ? "Show in Explorer" : "Open in editor · Alt-click to show in Explorer";
       } else if (r.kind === "commit" && repo) {
         r.el.dataset.ampTweaksRef = "commit";
         r.el.dataset.ampTweaksUrl = commitUrl(r.value);
@@ -100,11 +101,11 @@
       } else if (r.kind === "amp-file" && hit) {
         r.el.dataset.ampTweaksAlt = "file";
         r.el.dataset.ampTweaksPath = hit.path;
-        r.el.title = "⌥-click to show in Finder";
+        r.el.title = "Alt-click to show in Explorer";
       } else if (r.kind === "amp-commit" && repo) {
         r.el.dataset.ampTweaksAlt = "commit";
         r.el.dataset.ampTweaksUrl = commitUrl(r.value);
-        r.el.title = "⌥-click to open on GitHub";
+        r.el.title = "Alt-click to open on GitHub";
       }
     }
   }

@@ -12,7 +12,7 @@
   // Where a tweak works: Amp's web app alone, or something on this Mac (the proxy or the amp CLI).
   const NEEDS = {
     amp: { icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>', text: "Works in Amp" },
-    "this-mac": { icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>', text: "Uses this Mac" },
+    "this-mac": { icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>', text: "Uses this PC" },
   };
   const needsOf = t => (t?.needs === "this-mac" ? "this-mac" : "amp");
   const label = t => t.title ?? t.name.replace(/\.(js|css)$/, "").replace(/[-_]+/g, " ").replace(/^\w/, c => c.toUpperCase());

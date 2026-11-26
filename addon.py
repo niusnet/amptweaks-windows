@@ -1,4 +1,7 @@
-"""mitmproxy addon: injects tweaks (bundled ./tweaks + ~/.amp-tweaks) into the ampcode.com web client.
+"""mitmproxy addon: injects tweaks (bundled ./tweaks + your own tweaks folder) into the ampcode.com web client.
+
+Windows port of https://github.com/thesammykins/amptweaks (MIT). On Windows your tweaks live in %APPDATA%\\amp-tweaks
+and reports in %LOCALAPPDATA%\\amp-tweaks\\reports; macOS keeps the original ~/.amp-tweaks and ~/Library/Logs paths.
 
 Two listeners share this addon:
   regular proxy  -> rewrites ampcode.com HTML, serves /__amp-tweaks/* on that origin
@@ -12,6 +15,8 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -19,10 +24,17 @@ from mitmproxy import ctx, http
 
 # Tweaks come from two places: the ones bundled with this repo, and the user's own folder.
 # A user file with the same name overrides a bundled one; names listed in <user dir>/disabled are skipped.
-TWEAKS_DIR = Path(os.environ.get("AMP_TWEAKS_DIR", Path.home() / ".amp-tweaks"))
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    _DEFAULT_TWEAKS = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming") / "amp-tweaks"
+    _DEFAULT_REPORTS = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "amp-tweaks/reports"
+else:
+    _DEFAULT_TWEAKS = Path.home() / ".amp-tweaks"
+    _DEFAULT_REPORTS = Path.home() / "Library/Logs/amp-tweaks-reports"
+TWEAKS_DIR = Path(os.environ.get("AMP_TWEAKS_DIR", _DEFAULT_TWEAKS))
 BUNDLED_DIR = Path(__file__).with_name("tweaks")
 LOADER = Path(__file__).with_name("loader.js")
-REPORTS_DIR = Path(os.environ.get("AMP_TWEAKS_REPORTS", Path.home() / "Library/Logs/amp-tweaks-reports"))
+REPORTS_DIR = Path(os.environ.get("AMP_TWEAKS_REPORTS", _DEFAULT_REPORTS))
 PREFIX = "/__amp-tweaks/"
 PROXY_PORT = int(os.environ.get("AMP_TWEAKS_PORT", "8787"))
 HOST_RE = re.compile(r"(^|\.)ampcode\.com$")
@@ -41,7 +53,7 @@ def _disabled() -> set[str]:
     f = TWEAKS_DIR / "disabled"
     if not f.is_file():
         return set()
-    return {line.strip() for line in f.read_text().splitlines() if line.strip() and not line.startswith("#")}
+    return {line.strip().lstrip("\ufeff") for line in f.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")}
 
 
 def _assets(d: Path) -> list[Path]:
@@ -89,7 +101,7 @@ def _meta(d: Path) -> dict:
     or the amp CLI on this Mac) with why. Missing or broken files just mean no metadata."""
     f = d / "tweak.json"
     try:
-        m = json.loads(f.read_text()) if f.is_file() else {}
+        m = json.loads(f.read_text(encoding="utf-8-sig")) if f.is_file() else {}
     except ValueError as e:
         log.warning("amp-tweaks: %s: %s", f, e)
         return {}
@@ -117,7 +129,7 @@ SETTINGS = TWEAKS_DIR / "settings.json"
 def _settings() -> dict:
     """~/.amp-tweaks/settings.json: {tweak: {option: value}}. Anything unreadable counts as no settings."""
     try:
-        s = json.loads(SETTINGS.read_text()) if SETTINGS.is_file() else {}
+        s = json.loads(SETTINGS.read_text(encoding="utf-8-sig")) if SETTINGS.is_file() else {}
     except ValueError as e:
         log.warning("amp-tweaks: %s: %s", SETTINGS, e)
         return {}
@@ -150,7 +162,7 @@ def set_setting(flow: http.HTTPFlow) -> None:
     s = _settings()
     s.setdefault(tweak, {})[key] = value
     TWEAKS_DIR.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(s, indent=2) + "\n")
+    SETTINGS.write_text(json.dumps(s, indent=2) + "\n", encoding="utf-8")
     log.warning("amp-tweaks: %s %s = %s from the app", tweak, key, value)
     respond(flow, 200, json.dumps(settings_for_page()), "application/json")
 
@@ -161,12 +173,12 @@ def set_tweak(flow: http.HTTPFlow) -> None:
     if name not in {r["name"] for r in tweak_list()}:
         return respond(flow, 404, "no such tweak", "text/plain")
     f = TWEAKS_DIR / "disabled"
-    lines = f.read_text().splitlines() if f.is_file() else []
+    lines = f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
     keep = [l for l in lines if l.strip() not in (name, Path(name).stem)]
     if not on:
         keep.append(name)
     TWEAKS_DIR.mkdir(parents=True, exist_ok=True)
-    f.write_text("".join(f"{l}\n" for l in keep))
+    f.write_text("".join(f"{l}\n" for l in keep), encoding="utf-8")
     log.warning("amp-tweaks: %s %s from the app", "enabled" if on else "disabled", name)
     respond(flow, 200, json.dumps(tweak_list()), "application/json")
 
@@ -215,7 +227,26 @@ def save_report(flow: http.HTTPFlow) -> None:
     respond(flow, 204, b"", "text/plain")
 
 
-AMP_CLI = shutil.which("amp") or str(Path.home() / ".amp/bin/amp")
+def _amp_cli() -> str:
+    """The amp CLI. On Windows prefer a real .exe: arguments to a .cmd shim go through cmd.exe (see _cmd_safe)."""
+    if not WINDOWS:
+        return shutil.which("amp") or str(Path.home() / ".amp/bin/amp")
+    found = shutil.which("amp.exe")
+    if found:
+        return found
+    for p in (Path.home() / ".amp/bin/amp.exe", Path(os.environ.get("LOCALAPPDATA", "")) / "amp/bin/amp.exe"):
+        if p.is_file():
+            return str(p)
+    return shutil.which("amp") or str(Path(os.environ.get("APPDATA", "")) / "npm/amp.cmd")
+
+
+AMP_CLI = _amp_cli()
+# cmd.exe reinterprets these in arguments to a .cmd/.bat file, so such arguments are refused rather than passed on.
+_CMD_META = re.compile(r'[&|<>^%!"()\r\n]')
+
+
+def _cmd_safe(*args: str) -> bool:
+    return not (WINDOWS and AMP_CLI.lower().endswith((".cmd", ".bat")) and any(_CMD_META.search(a) for a in args))
 THREADS_TTL = 30.0
 _threads_lock = asyncio.Lock()
 _threads_cache: tuple[float, bytes] = (0.0, b"[]")
@@ -290,29 +321,59 @@ async def archive(flow: http.HTTPFlow) -> None:
     respond(flow, 200, json.dumps({"ok": not failed, "count": len(ids), "done": done, "failed": failed}), "application/json")
 
 
-# clickable-paths: file paths in Amp's replies open on this Mac. Only existing paths under your home folder, and files
-# open in an editor (never with their default app), so a page script can't use this to launch anything.
+# clickable-paths: file paths in Amp's replies open on this computer. Only existing paths under your home folder, and
+# files open in an editor (never with their default app), so a page script can't use this to launch anything.
 EDITORS = [os.environ.get("AMP_TWEAKS_EDITOR"), "Zed", "Visual Studio Code", "Cursor"]
 MAX_REFS = 200
+# Windows: AMP_TWEAKS_EDITOR is a full path to an editor's .exe (or one of the names above); otherwise the first of these
+# that's installed. GUI executables only, never .cmd shims, so a path can't be reinterpreted by cmd.exe.
+WINDOWS_EDITORS = {
+    "Zed": ["Programs/Zed/Zed.exe", "Programs/Zed/zed.exe"],
+    "Visual Studio Code": ["Programs/Microsoft VS Code/Code.exe", "%ProgramFiles%/Microsoft VS Code/Code.exe"],
+    "Cursor": ["Programs/cursor/Cursor.exe", "Programs/Cursor/Cursor.exe"],
+}
 
 
 def _editor() -> str | None:
+    if WINDOWS:
+        return _windows_editor()
     for name in filter(None, EDITORS):
         if any(Path(root, f"{name}.app").exists() for root in ("/Applications", Path.home() / "Applications")):
             return name
     return None
 
 
+def _windows_editor() -> str | None:
+    custom = os.environ.get("AMP_TWEAKS_EDITOR")
+    if custom and custom.lower().endswith(".exe") and Path(custom).is_file():
+        return custom
+    local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local"))
+    for name in filter(None, EDITORS):
+        for rel in WINDOWS_EDITORS.get(name, []):
+            p = Path(os.path.expandvars(rel)) if rel.startswith("%") else local / rel
+            if p.is_file():
+                return str(p)
+    return None
+
+
+def _abs(s: str) -> Path | None:
+    """An absolute path, or None. On Windows also takes the "/C:/..." form a file:// URL's path has."""
+    if WINDOWS and re.match(r"^/[A-Za-z]:[/\\]", s):
+        s = s[1:]
+    p = Path(s)
+    return p if p.is_absolute() else None
+
+
 def _local(path: str, root: str | None) -> Path | None:
     """An existing path under $HOME, from an absolute, ~ or root-relative path; None otherwise."""
     if not path or len(path) > 1024 or "\0" in path:
         return None
-    if path.startswith("~/"):
+    if path.startswith("~/") or (WINDOWS and path.startswith("~\\")):
         p = Path.home() / path[2:]
-    elif path.startswith("/"):
-        p = Path(path)
-    elif root and root.startswith("/"):
-        p = Path(root) / path
+    elif _abs(path):
+        p = _abs(path)
+    elif root and _abs(root):
+        p = _abs(root) / path
     else:
         return None
     try:
@@ -341,8 +402,8 @@ async def local_identity() -> tuple[set[str], set[str]]:
     if time.monotonic() - _local_cache[0] < LOCAL_TTL:
         return _local_cache[1], _local_cache[2]
     import socket
-    names = {_short(socket.gethostname())}
-    for key in ("LocalHostName", "ComputerName"):
+    names = {_short(socket.gethostname()), _short(os.environ.get("COMPUTERNAME"))}
+    for key in (() if WINDOWS else ("LocalHostName", "ComputerName")):
         try:  # launchd's PATH has no /usr/sbin
             proc = await asyncio.create_subprocess_exec("/usr/sbin/scutil", "--get", key, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             out, _ = await proc.communicate()
@@ -404,6 +465,8 @@ async def serve_dir(flow: http.HTTPFlow) -> None:
         return respond(flow, 404, "not a runner on this Mac", "text/plain")
     if not d or not d.is_dir():
         return respond(flow, 404, "not a folder under your home folder", "text/plain")
+    if not _cmd_safe(runner, str(d)):
+        return respond(flow, 400, "folder name has characters the amp.cmd shim can't take safely", "text/plain")
     proc = await asyncio.create_subprocess_exec(AMP_CLI, "runner", "dirs", "add", "--runner-id", runner, str(d), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     out, err = await proc.communicate()
     _local_cache = (0.0, set(), set())  # pick up the new folder on the next look
@@ -418,8 +481,11 @@ COMMIT_URL = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/commit/[0-9a-f]{7
 
 
 async def open_ref(flow: http.HTTPFlow) -> None:
-    """POST ?path=<abs>[&reveal=1] opens a file in your editor or shows it in Finder; ?url= opens a GitHub commit."""
+    """POST ?path=<abs>[&reveal=1] opens a file in your editor or shows it in Finder (Explorer on Windows); ?url= opens
+    a GitHub commit."""
     q = flow.request.query
+    if WINDOWS:
+        return _open_ref_windows(flow, q)
     if url := q.get("url"):
         if not COMMIT_URL.match(url):
             return respond(flow, 400, "only GitHub commit links", "text/plain")
@@ -438,6 +504,38 @@ async def open_ref(flow: http.HTTPFlow) -> None:
     if proc.returncode != 0:
         log.warning("amp-tweaks: %s failed: %s", " ".join(args[:3]), err.decode()[:200])
         return respond(flow, 500, err.decode()[:200] or "open failed", "text/plain")
+    respond(flow, 204, b"", "text/plain")
+
+
+def _open_ref_windows(flow: http.HTTPFlow, q) -> None:
+    """Windows open_ref: commits open in the default browser, folders and ?reveal=1 select the item in Explorer, and
+    files open in Zed, VS Code or Cursor (or Notepad), never with their default app. Launched detached: an editor that
+    wasn't running yet stays open, and this request shouldn't wait for it."""
+    if url := q.get("url"):
+        if not COMMIT_URL.match(url):
+            return respond(flow, 400, "only GitHub commit links", "text/plain")
+        try:
+            os.startfile(url)  # type: ignore[attr-defined]  # Windows only; the URL is checked to be a GitHub commit
+        except OSError as e:
+            log.warning("amp-tweaks: opening %s failed: %s", url, e)
+            return respond(flow, 500, str(e)[:200], "text/plain")
+        return respond(flow, 204, b"", "text/plain")
+    p = _local(q.get("path", ""), None)
+    if not p:
+        return respond(flow, 404, "not a path under your home folder", "text/plain")
+    windir = os.environ.get("SystemRoot", r"C:\Windows")
+    if q.get("reveal") or p.is_dir():
+        # explorer.exe takes "/select," and the path as separate arguments (it exits 1 even when it worked).
+        args = [str(Path(windir, "explorer.exe")), "/select,", str(p)]
+    else:
+        editor = _editor()
+        args = [editor, str(p)] if editor else [str(Path(windir, "System32", "notepad.exe")), str(p)]
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    try:
+        subprocess.Popen(args, creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        log.warning("amp-tweaks: %s failed: %s", " ".join(args[:2]), e)
+        return respond(flow, 500, str(e)[:200], "text/plain")
     respond(flow, 204, b"", "text/plain")
 
 
@@ -553,8 +651,8 @@ def _allow_self_framing(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes,
 
 
 def load(loader) -> None:
-    # launchd writes our stdout to a file, which Python block-buffers; failures should show up immediately.
-    import sys
+    # launchd (or the Windows scheduled task) writes our stdout to a file, which Python block-buffers; failures should
+    # show up immediately.
     sys.stdout.reconfigure(line_buffering=True)
     sys.stderr.reconfigure(line_buffering=True)
     log.warning("amp-tweaks: addon loaded (streaming non-HTML, flow logging off)")
@@ -601,7 +699,7 @@ def response(flow: http.HTTPFlow) -> None:
         m = re.search(r'"message":"([^"]{0,300})"|<title>([^<]{0,120})</title>', text)
         log.warning("amp-tweaks: upstream %s for %s: %s", resp.status_code, flow.request.path[:120], (m and (m.group(1) or m.group(2))) or text[:200])
         REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        (REPORTS_DIR / f"upstream-{resp.status_code}.html").write_text(text)
+        (REPORTS_DIR / f"upstream-{resp.status_code}.html").write_text(text, encoding="utf-8")
     if not resp or flow.request.method != "GET" or flow.request.path.startswith(PREFIX):
         return
     if not HOST_RE.search(flow.request.pretty_host):

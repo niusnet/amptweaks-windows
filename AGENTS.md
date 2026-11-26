@@ -1,10 +1,12 @@
 # AGENTS.md
 
+Windows port of [thesammykins/amptweaks](https://github.com/thesammykins/amptweaks). The CLI is `bin/amp-tweaks.ps1` (PowerShell 5.1 and 7); `addon.py` and the tweaks stay as close to upstream as possible so upstream changes merge cleanly, with Windows-only behaviour behind `WINDOWS` in `addon.py`.
+
 Tweaks run inside Amp's web client (SvelteKit, Tailwind) loaded through a local proxy. Amp ships often, so tweaks have to expect its DOM to move.
 
 ## Building a tweak
 
-- One folder per tweak: `tweaks/<name>/` (bundled) or `~/.amp-tweaks/<name>/` (personal), holding its `.js` and/or `.css`. A personal folder with the same name overrides the bundled one. Files are served as `<name>/<path>`.
+- One folder per tweak: `tweaks/<name>/` (bundled) or `%APPDATA%\amp-tweaks\<name>\` (personal; `~/.amp-tweaks` on the Mac original), holding its `.js` and/or `.css`. A personal folder with the same name overrides the bundled one. Files are served as `<name>/<path>`.
 - A folder with an `index.js` is an ES module tweak: only `index.js` loads (as `type=module`) and it imports the rest by relative path. Without one, every `.js` loads as a classic script in name order.
 - Find Amp's elements by its `data-*` attributes (`data-sidebar-thread-id`, `data-thread-row-*`, `data-slot`), never by Tailwind classes.
 - Style with Amp's tokens (`--color-*`, `--text-*`). To beat Amp's own `!important` rules, use `@layer amp-tweaks { … !important }`.
@@ -13,14 +15,14 @@ Tweaks run inside Amp's web client (SvelteKit, Tailwind) loaded through a local 
 - Fail open. If a tweak can't find what it needs, leave Amp's UI visible.
 - A tweak can import another tweak's modules by relative path (`../focus-sidebar/amp/nav.js`). Every tweak folder's files are served, on or off, and only enabled tweaks load.
 - Amp can frame itself for the thread split (the proxy relaxes `frame-ancestors` and `X-Frame-Options` for same-origin frames only). Inside a frame only tweaks whose `tweak.json` has `"frames": true` load, and `<html>` has `data-amp-tweaks-frame`.
-- Give a tweak a `tweak.json`: `title`, `summary`, optional `options` (`{key: {label, choices: [[value, label]…], default}}`, shown in the Tweaks menu and saved to `~/.amp-tweaks/settings.json`; read them from `/__amp-tweaks/settings.json` and listen for the `amp-tweaks:settings` event), and `needs` (`"amp"` if it only uses Amp's web app and its API, `"this-mac"` if it needs the proxy's actions or the `amp` CLI, with `why`). The Tweaks menu groups and labels tweaks by it.
+- Give a tweak a `tweak.json`: `title`, `summary`, optional `options` (`{key: {label, choices: [[value, label]…], default}}`, shown in the Tweaks menu and saved to `%APPDATA%\amp-tweaks\settings.json`; read them from `/__amp-tweaks/settings.json` and listen for the `amp-tweaks:settings` event), and `needs` (`"amp"` if it only uses Amp's web app and its API, `"this-mac"` (kept as the key; shown as "Uses this PC") if it needs the proxy's actions or the `amp` CLI, with `why`). The Tweaks menu groups and labels tweaks by it.
 - Add a line to `changes.json` (newest first) when a tweak is added or changes in a way people would notice. It shows in the Tweaks menu's What's new.
 - After restarting the proxy, quit and reopen Amp. While the proxy is down Amp opens a direct connection to ampcode.com, and later reloads can go over it without tweaks.
 
 ## When Amp changes under the hood
 
-1. Run `amp-tweaks status` to see which layer broke: routing (macOS can cache a failed PAC fetch and go direct with the setting still on; `amp-tweaks repair` fixes it), Amp not loading the tweaks (quit and reopen it), or Amp's markup (the sidebar line lists missing hooks from `AMP_HOOKS` in `tweaks/focus-sidebar/amp/dom.js`). Then check `~/Library/Logs/amp-tweaks-reports/errors.json` and `amp-tweaks logs`.
-2. Add a temporary `zz-probe.js` that posts what it sees to `/__amp-tweaks/report?name=probe`, then read `~/Library/Logs/amp-tweaks-reports/probe.json`. Delete it when you're done.
+1. Run `amp-tweaks status` to see which layer broke: routing (WinINET can cache a failed PAC fetch and go direct with the setting still on; `amp-tweaks repair` fixes it), Amp not loading the tweaks (quit and reopen it), or Amp's markup (the sidebar line lists missing hooks from `AMP_HOOKS` in `tweaks/focus-sidebar/amp/dom.js`). Then check `%LOCALAPPDATA%\amp-tweaks\reports\errors.json`, `amp-tweaks logs` and `%LOCALAPPDATA%\amp-tweaks\logs\` (`amp-tweaks.err.log`, `watchdog.log`).
+2. Add a temporary `zz-probe.js` that posts what it sees to `/__amp-tweaks/report?name=probe`, then read `%LOCALAPPDATA%\amp-tweaks\reports\probe.json`. Delete it when you're done.
 3. Update the selectors in one place (in the focus sidebar, that's `tweaks/focus-sidebar/amp/`).
 4. Prove it in the running app with a report or screenshot. This repo has no test suite, don't add one.
 
@@ -60,9 +62,9 @@ Each file owns one job, so a change usually touches one file. Shared mutable sta
 - `GET /__amp-tweaks/tweaks.json`: every tweak, whether it's on, and its `tweak.json`.
 - `GET /__amp-tweaks/changes.json`: the changelog for What's new.
 - `GET /__amp-tweaks/settings.json`: each tweak's options with the chosen (or default) value. `POST /__amp-tweaks/act/setting?tweak=&key=&value=` sets one, checked against its `tweak.json`.
-- `POST /__amp-tweaks/act/tweak?name=X&on=0|1`: turns a tweak off or on (edits `~/.amp-tweaks/disabled`, like the CLI).
-- `POST /__amp-tweaks/act/refs` with `{root, runner: {id, hostname}, paths}` → `{local, paths}`: whether the thread ran on this Mac (its host names, or a runner id from `amp runner list`), and which paths exist under your home folder, resolved against the thread's root. No paths unless it ran here.
-- `GET /__amp-tweaks/runners.json`: this Mac's runners and the folders each serves.
-- `POST /__amp-tweaks/act/serve?runner=…&dir=…`: `amp runner dirs add` for one of this Mac's runners and a folder under your home.
-- `POST /__amp-tweaks/act/open?path=…[&reveal=1]` or `?url=<GitHub commit>`: opens a file in your editor, shows it in Finder, or opens a commit. Files never open with their default app, so nothing can be launched this way.
-- `POST /__amp-tweaks/report?name=X`: writes the body to `~/Library/Logs/amp-tweaks-reports/X.json`.
+- `POST /__amp-tweaks/act/tweak?name=X&on=0|1`: turns a tweak off or on (edits `%APPDATA%\amp-tweaks\disabled`, like the CLI).
+- `POST /__amp-tweaks/act/refs` with `{root, runner: {id, hostname}, paths}` → `{local, paths}`: whether the thread ran on this PC (its host names, or a runner id from `amp runner list`), and which paths exist under your home folder, resolved against the thread's root. No paths unless it ran here.
+- `GET /__amp-tweaks/runners.json`: this PC's runners and the folders each serves.
+- `POST /__amp-tweaks/act/serve?runner=…&dir=…`: `amp runner dirs add` for one of this PC's runners and a folder under your home.
+- `POST /__amp-tweaks/act/open?path=…[&reveal=1]` or `?url=<GitHub commit>`: opens a file in your editor (Zed, VS Code, Cursor, `AMP_TWEAKS_EDITOR` as a full `.exe` path, else Notepad), selects it in Explorer, or opens a commit. Files never open with their default app, so nothing can be launched this way.
+- `POST /__amp-tweaks/report?name=X`: writes the body to `%LOCALAPPDATA%\amp-tweaks\reports\X.json`.
